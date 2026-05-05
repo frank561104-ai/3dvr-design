@@ -1,0 +1,492 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <meta name="theme-color" content="#0a0a0c">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="mobile-web-app-capable" content="yes">
+    <title>VR视觉 - 全景查看</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        html, body { width: 100%; height: 100%; overflow: hidden; background: #0a0a0c; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; }
+        canvas { display: block; }
+
+        /* Loader */
+        #loader {
+            position: fixed; top: 0; left: 0; width: 100%; height: 100%;
+            background: #0a0a0c; display: flex; flex-direction: column;
+            align-items: center; justify-content: center; z-index: 1000;
+            transition: opacity 0.5s ease;
+        }
+        #loader.fade-out { opacity: 0; pointer-events: none; }
+        .loading-ring {
+            width: 48px; height: 48px; border: 2px solid rgba(255,255,255,0.1);
+            border-radius: 50%; position: relative; margin-bottom: 20px;
+        }
+        .loading-ring::before {
+            content: ''; position: absolute; top: -2px; left: -2px;
+            right: -2px; bottom: -2px; border: 2px solid transparent;
+            border-top-color: #f59e0b; border-radius: 50%;
+            animation: spin 1.5s linear infinite;
+        }
+        @keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+        .loading-text { font-size: 14px; color: rgba(255,255,255,0.5); }
+
+        /* Brand */
+        .brand-badge {
+            position: fixed; top: 20px; right: 20px; font-size: 11px;
+            color: rgba(255,255,255,0.25); letter-spacing: 1px; z-index: 100; pointer-events: none;
+        }
+
+        /* Back button */
+        .back-btn {
+            position: fixed; bottom: 30px; left: 50%; transform: translateX(-50%);
+            padding: 12px 32px; background: rgba(255,255,255,0.05);
+            backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px);
+            border: 1px solid rgba(255,255,255,0.1); border-radius: 30px;
+            color: rgba(255,255,255,0.7); font-size: 14px; text-decoration: none;
+            z-index: 100; transition: all 0.3s ease;
+        }
+        .back-btn:hover { background: rgba(255,255,255,0.08); color: rgba(255,255,255,0.9); }
+
+        /* Intro overlay */
+        .intro-overlay {
+            position: fixed; top: 0; left: 0; width: 100%; height: 100%;
+            background: rgba(0,0,0,0.6); backdrop-filter: blur(8px);
+            display: flex; flex-direction: column; align-items: center;
+            justify-content: center; z-index: 50; transition: opacity 0.5s ease;
+        }
+        .intro-overlay.hide { opacity: 0; pointer-events: none; }
+        .intro-icon {
+            width: 64px; height: 64px; margin-bottom: 20px;
+            animation: float 3s ease-in-out infinite;
+        }
+        @keyframes float {
+            0%,100% { transform: translateY(0); }
+            50% { transform: translateY(-10px); }
+        }
+        .intro-title { font-size: 20px; color: #fff; font-weight: 600; margin-bottom: 8px; }
+        .intro-desc { font-size: 14px; color: rgba(255,255,255,0.5); text-align: center; padding: 0 20px; }
+        .intro-action {
+            margin-top: 30px; padding: 12px 40px;
+            background: linear-gradient(135deg, #f59e0b, #d97706);
+            border-radius: 30px; color: #fff; font-size: 14px; font-weight: 500;
+            cursor: pointer; transition: all 0.2s ease;
+        }
+        .intro-action:hover { transform: translateY(-2px); box-shadow: 0 8px 24px rgba(245,158,11,0.4); }
+
+        /* Gyro toggle */
+        .gyro-btn {
+            position: fixed; bottom: 36px; right: 20px; width: 40px; height: 40px;
+            background: rgba(255,255,255,0.08); backdrop-filter: blur(10px);
+            -webkit-backdrop-filter: blur(10px); border: 1px solid rgba(255,255,255,0.1);
+            border-radius: 50%; display: flex; align-items: center; justify-content: center;
+            z-index: 100; cursor: pointer; transition: all 0.2s ease;
+            color: rgba(255,255,255,0.5);
+        }
+        .gyro-btn.active { color: #f59e0b; border-color: rgba(245,158,11,0.3); background: rgba(245,158,11,0.15); }
+
+        /* Room nav */
+        .room-nav {
+            position: fixed; top: 20px; left: 50%; transform: translateX(-50%);
+            display: flex; align-items: center; gap: 12px; z-index: 100;
+            background: rgba(0,0,0,0.5); backdrop-filter: blur(10px);
+            -webkit-backdrop-filter: blur(10px); border: 1px solid rgba(255,255,255,0.1);
+            border-radius: 30px; padding: 8px 16px; opacity: 0; transition: opacity 0.3s;
+        }
+        .room-nav.show { opacity: 1; }
+        .room-nav-btn {
+            width: 32px; height: 32px; border-radius: 50%; cursor: pointer;
+            background: rgba(255,255,255,0.1); border: none; color: #fff;
+            display: flex; align-items: center; justify-content: center;
+            transition: background 0.2s;
+        }
+        .room-nav-btn:hover { background: rgba(255,255,255,0.2); }
+        .room-nav-btn:disabled { opacity: 0.3; cursor: default; }
+        .room-nav-name {
+            font-size: 14px; font-weight: 500; color: #fff;
+            max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+        }
+    </style>
+</head>
+<body>
+    <div id="loader">
+        <div class="loading-ring"></div>
+        <div class="loading-text">正在加载全景...</div>
+    </div>
+
+    <div class="brand-badge">VR视觉</div>
+    <a href="project-list.html" class="back-btn" id="backBtn">返回方案</a>
+
+    <button class="gyro-btn" id="gyroBtn" title="陀螺仪模式" style="display:none">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="10"></circle>
+            <polyline points="12 2 12 12 20 14"></polyline>
+        </svg>
+    </button>
+
+    <div class="room-nav" id="roomNav">
+        <button class="room-nav-btn" id="roomPrev" title="上一个房间">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="15 18 9 12 15 6"></polyline></svg>
+        </button>
+        <span class="room-nav-name" id="roomNavName">全景</span>
+        <button class="room-nav-btn" id="roomNext" title="下一个房间">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 18 15 12 9 6"></polyline></svg>
+        </button>
+    </div>
+
+    <div class="intro-overlay" id="introOverlay">
+        <svg class="intro-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="10"></circle>
+            <polyline points="12 2 12 12 20 14"></polyline>
+        </svg>
+        <div class="intro-title">沉浸式全景体验</div>
+        <div class="intro-desc">拖动屏幕旋转视角 · 双指缩放画面</div>
+        <div class="intro-action" id="startBtn">开始体验</div>
+    </div>
+
+    <script type="importmap">
+        { "imports": { "three": "https://unpkg.com/three@0.160.0/build/three.module.js" } }
+    </script>
+
+    <script type="module">
+        import * as THREE from 'three';
+
+        // ── URL params ──────────────────────────────────────────
+        const params = new URLSearchParams(window.location.search);
+        const initialPanoramaUrl = params.get('panorama') ||
+            'https://images.unsplash.com/photo-1502672260266-1c1ef2d93688?w=1920&q=80';
+        const projectId = params.get('projectId');
+        const initialRoomId = params.get('room');
+
+        const backBtn = document.getElementById('backBtn');
+        if (projectId) {
+            backBtn.href = `project-detail.html?id=${projectId}`;
+        }
+
+        // ── Room state ─────────────────────────────────────────
+        let rooms = [];
+        let currentRoomIndex = 0;
+        const roomNav = document.getElementById('roomNav');
+        const roomNavName = document.getElementById('roomNavName');
+        const roomPrev = document.getElementById('roomPrev');
+        const roomNext = document.getElementById('roomNext');
+
+        // ── Three.js setup ─────────────────────────────────────
+        const renderer = new THREE.WebGLRenderer({ antialias: true });
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        document.body.appendChild(renderer.domElement);
+
+        const scene = new THREE.Scene();
+        const camera = new THREE.PerspectiveCamera(70, window.innerWidth / window.innerHeight, 0.1, 100);
+        camera.position.set(0, 0, 0.1);
+
+        // ── Sphere with panorama ───────────────────────────────
+        const geometry = new THREE.SphereGeometry(50, 64, 32);
+        const textureLoader = new THREE.TextureLoader();
+        textureLoader.crossOrigin = 'anonymous';
+        const material = new THREE.MeshBasicMaterial({ side: THREE.BackSide });
+        const sphere = new THREE.Mesh(geometry, material);
+        scene.add(sphere);
+
+        // ── Animation state ────────────────────────────────────
+        let lon = 0, lat = 0;
+        let targetLon = 0, targetLat = 0;
+        let fov = 70, targetFov = 70;
+        let isUserDragging = false;
+        let gyroActive = false;
+        let gyroAvailable = false;
+
+        // ── Load texture ───────────────────────────────────────
+        function loadPanoramaTexture(url) {
+            document.getElementById('loader').classList.remove('fade-out');
+            material.map = null;
+            material.needsUpdate = true;
+            textureLoader.load(
+                url,
+                (texture) => {
+                    material.map = texture;
+                    material.needsUpdate = true;
+                    document.getElementById('loader').classList.add('fade-out');
+                },
+                undefined,
+                () => {
+                    textureLoader.load(
+                        'https://images.unsplash.com/photo-1502672260266-1c1ef2d93688?w=1920&q=80',
+                        (tex) => { material.map = tex; material.needsUpdate = true; document.getElementById('loader').classList.add('fade-out'); }
+                    );
+                }
+            );
+        }
+
+        function switchToRoom(index) {
+            if (index < 0 || index >= rooms.length) return;
+            currentRoomIndex = index;
+            const room = rooms[index];
+            roomNavName.textContent = room.name;
+            roomPrev.disabled = index === 0;
+            roomNext.disabled = index === rooms.length - 1;
+            loadPanoramaTexture(room.panorama_url);
+            // Update URL without reload
+            const url = new URL(window.location);
+            url.searchParams.set('room', room.id);
+            window.history.replaceState({}, '', url);
+        }
+
+        // ── Fetch rooms if projectId provided ──────────────────
+        async function initRooms() {
+            if (!projectId) {
+                loadPanoramaTexture(initialPanoramaUrl);
+                return;
+            }
+            try {
+                const res = await fetch(`/api/projects/${projectId}/rooms`);
+                if (res.ok) {
+                    rooms = await res.json() || [];
+                }
+            } catch (_) {}
+
+            if (rooms.length > 1) {
+                roomNav.classList.add('show');
+                // Find initial room
+                if (initialRoomId) {
+                    const idx = rooms.findIndex(r => r.id === initialRoomId);
+                    currentRoomIndex = idx >= 0 ? idx : 0;
+                }
+                roomNavName.textContent = rooms[currentRoomIndex].name;
+                roomPrev.disabled = currentRoomIndex === 0;
+                roomNext.disabled = currentRoomIndex === rooms.length - 1;
+
+                roomPrev.addEventListener('click', () => switchToRoom(currentRoomIndex - 1));
+                roomNext.addEventListener('click', () => switchToRoom(currentRoomIndex + 1));
+                // Keyboard nav
+                document.addEventListener('keydown', (e) => {
+                    if (e.key === 'ArrowLeft') switchToRoom(currentRoomIndex - 1);
+                    if (e.key === 'ArrowRight') switchToRoom(currentRoomIndex + 1);
+                });
+
+                loadPanoramaTexture(rooms[currentRoomIndex].panorama_url || initialPanoramaUrl);
+            } else if (rooms.length === 1) {
+                loadPanoramaTexture(rooms[0].panorama_url || initialPanoramaUrl);
+            } else {
+                loadPanoramaTexture(initialPanoramaUrl);
+            }
+        }
+
+        initRooms();
+
+        // ── Mouse / Touch drag ─────────────────────────────────
+        function getClientPos(e) {
+            if (e.touches) return { x: e.touches[0].clientX, y: e.touches[0].clientY };
+            return { x: e.clientX, y: e.clientY };
+        }
+
+        let dragStart = null;
+        let dragStartLon = 0, dragStartLat = 0;
+
+        function onDragStart(e) {
+            if (gyroActive) return;
+            if (e.touches && e.touches.length > 1) return; // pinch
+            isUserDragging = true;
+            const p = getClientPos(e);
+            dragStart = { x: p.x, y: p.y };
+            dragStartLon = targetLon;
+            dragStartLat = targetLat;
+        }
+
+        function onDragMove(e) {
+            if (!isUserDragging || gyroActive) return;
+            if (e.touches && e.touches.length > 1) {
+                // Pinch zoom
+                if (e.touches.length === 2) {
+                    const dx = e.touches[1].clientX - e.touches[0].clientX;
+                    const dy = e.touches[1].clientY - e.touches[0].clientY;
+                    const dist = Math.sqrt(dx*dx + dy*dy);
+                    if (pinchStartDist) {
+                        const scale = pinchStartDist / dist;
+                        targetFov = Math.max(30, Math.min(100, pinchStartFov * scale));
+                    }
+                }
+                return;
+            }
+            if (!dragStart) return;
+            const p = getClientPos(e);
+            const dx = p.x - dragStart.x;
+            const dy = p.y - dragStart.y;
+            targetLon = dragStartLon - dx * 0.005;
+            targetLat = dragStartLat + dy * 0.005;
+            targetLat = Math.max(-Math.PI/2.2, Math.min(Math.PI/2.2, targetLat));
+        }
+
+        function onDragEnd() {
+            isUserDragging = false;
+            dragStart = null;
+            pinchStartDist = null;
+        }
+
+        let pinchStartDist = null;
+        let pinchStartFov = 70;
+
+        function onTouchStart(e) {
+            if (e.touches.length === 2) {
+                const dx = e.touches[1].clientX - e.touches[0].clientX;
+                const dy = e.touches[1].clientY - e.touches[0].clientY;
+                pinchStartDist = Math.sqrt(dx*dx + dy*dy);
+                pinchStartFov = targetFov;
+            }
+        }
+
+        renderer.domElement.addEventListener('mousedown', onDragStart);
+        renderer.domElement.addEventListener('mousemove', onDragMove);
+        renderer.domElement.addEventListener('mouseup', onDragEnd);
+        renderer.domElement.addEventListener('mouseleave', onDragEnd);
+        renderer.domElement.addEventListener('touchstart', (e) => {
+            onTouchStart(e);
+            onDragStart(e);
+        }, { passive: false });
+        renderer.domElement.addEventListener('touchmove', (e) => {
+            e.preventDefault();
+            onDragMove(e);
+        }, { passive: false });
+        renderer.domElement.addEventListener('touchend', onDragEnd);
+
+        // ── Wheel zoom ─────────────────────────────────────────
+        renderer.domElement.addEventListener('wheel', (e) => {
+            if (gyroActive) return;
+            e.preventDefault();
+            targetFov = Math.max(30, Math.min(100, targetFov + e.deltaY * 0.05));
+        }, { passive: false });
+
+        // ── Gyroscope (DeviceOrientation) ──────────────────────
+        const gyroBtn = document.getElementById('gyroBtn');
+
+        function enableGyro() {
+            if (!gyroAvailable) return;
+            gyroActive = true;
+            gyroBtn.classList.add('active');
+            isUserDragging = false;
+            dragStart = null;
+        }
+
+        function disableGyro() {
+            gyroActive = false;
+            gyroBtn.classList.remove('active');
+        }
+
+        gyroBtn.addEventListener('click', () => {
+            if (gyroActive) { disableGyro(); }
+            else { enableGyro(); }
+        });
+
+        if (typeof DeviceOrientationEvent !== 'undefined' &&
+            typeof DeviceOrientationEvent.requestPermission === 'function') {
+            // iOS 13+ requires permission
+            document.addEventListener('touchstart', function iosGyroPrompt() {
+                document.removeEventListener('touchstart', iosGyroPrompt);
+                DeviceOrientationEvent.requestPermission()
+                    .then(state => {
+                        if (state === 'granted') {
+                            gyroAvailable = true;
+                            gyroBtn.style.display = 'flex';
+                        }
+                    })
+                    .catch(() => {});
+            }, { once: true });
+        } else if ('DeviceOrientationEvent' in window) {
+            window.addEventListener('deviceorientation', (e) => {
+                if (e.alpha !== null) {
+                    gyroAvailable = true;
+                    gyroBtn.style.display = 'flex';
+                }
+            }, { once: true });
+        }
+
+        let gyroLon = 0, gyroLat = 0;
+        let gyroInitialized = false;
+        let initAlpha = 0, initBeta = 0, initGamma = 0;
+
+        window.addEventListener('deviceorientation', (e) => {
+            if (!gyroActive) return;
+            const alpha = e.alpha || 0;   // 0-360 compass direction
+            const beta  = e.beta  || 0;   // -180 to 180 front/back tilt
+            const gamma = e.gamma || 0;   // -90 to 90 left/right tilt
+
+            if (!gyroInitialized) {
+                initAlpha = alpha;
+                initBeta = beta;
+                initGamma = gamma;
+                gyroInitialized = true;
+                return;
+            }
+
+            // Convert device orientation to spherical coordinates
+            const a = THREE.MathUtils.degToRad(alpha - initAlpha);
+            const b = THREE.MathUtils.degToRad(beta - initBeta);
+            targetLon = -a;
+            targetLat = -b;
+            targetLat = Math.max(-Math.PI/2.2, Math.min(Math.PI/2.2, targetLat));
+        });
+
+        // Reset gyro calibration on re-enable
+        const origEnableGyro = enableGyro;
+        enableGyro = function() {
+            gyroInitialized = false;
+            origEnableGyro();
+        };
+
+        // ── Intro overlay ──────────────────────────────────────
+        document.getElementById('startBtn').addEventListener('click', () => {
+            document.getElementById('introOverlay').classList.add('hide');
+        });
+        document.getElementById('introOverlay').addEventListener('click', function(e) {
+            if (e.target === this) this.classList.add('hide');
+        });
+
+        // ── Resize ─────────────────────────────────────────────
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+
+        // ── Render loop ────────────────────────────────────────
+        function animate() {
+            requestAnimationFrame(animate);
+
+            // Smooth interpolation
+            const smoothFactor = gyroActive ? 0.3 : 0.1;
+            lon += (targetLon - lon) * smoothFactor;
+            lat += (targetLat - lat) * smoothFactor;
+            fov += (targetFov - fov) * 0.1;
+
+            // Convert spherical to Cartesian for camera lookAt
+            const phi = Math.PI/2 - lat;
+            const x = 50 * Math.sin(phi) * Math.sin(lon);
+            const y = 50 * Math.cos(phi);
+            const z = 50 * Math.sin(phi) * Math.cos(lon);
+            camera.lookAt(x, y, z);
+
+            // FOV
+            camera.fov = fov;
+            camera.updateProjectionMatrix();
+
+            renderer.render(scene, camera);
+        }
+
+        animate();
+
+        // ── Request fullscreen on mobile ───────────────────────
+        if (window.innerWidth <= 768) {
+            document.addEventListener('touchstart', function onceFullscreen() {
+                const el = document.documentElement;
+                (el.requestFullscreen || el.webkitRequestFullscreen || el.mozRequestFullScreen)
+                    ?.call(el).catch(() => {});
+                document.removeEventListener('touchstart', onceFullscreen);
+            }, { once: true });
+        }
+    </script>
+</body>
+</html>
